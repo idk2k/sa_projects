@@ -1,487 +1,502 @@
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <windows.h>
-#include <cstdio>
-#include <algorithm>
-
+#include <cstdint>
+#include <cstring>
+#include <cmath>
+#include <vector>
+#include <array>
+#include <d3d9.h>
 #include "MinHook.h"
-#include "Math3D.h"
-#include "RocketPhysics.h"
-#include "GtaEngine.h"
-#include "RocketRenderer.h"
-#include "PopulationTrainer.h"
-#include "RocketAudio.h"
 
-namespace
+#pragma comment(lib, "d3d9.lib")
+
+// Адреса GTA SA 1.0 US
+constexpr uintptr_t ADDR_D3D9_DEVICE = 0xC97C28;
+constexpr uintptr_t ADDR_SCENE_RWCAMERA = 0xC1703C;
+constexpr uintptr_t ADDR_CHUD_DRAW = 0x58FAE0;
+constexpr uintptr_t ADDR_MODEL_INFO_PTRS = 0xA9B0C8;
+constexpr uintptr_t ADDR_PROCESS_LINE_OF_SIGHT = 0x56BA00;
+
+constexpr uintptr_t ADDR_POOL_PEDS = 0xB74490;
+constexpr uintptr_t ADDR_POOL_VEHICLES = 0xB74494;
+constexpr uintptr_t ADDR_POOL_OBJECTS = 0xB7449C;
+constexpr uintptr_t ADDR_POOL_DUMMIES = 0xB744A0;
+
+struct CVector
 {
-    int g_SimSpeed = 1;
-    RocketPhysics g_Rocket;
-    RocketControls g_Controls;
-    PopulationTrainer g_Trainer;
+    float x, y, z;
 
-    int g_CameraMode = 0; // 0 = орбита/площадка, 1 = от игрока вверх, 2 = обычная камера
-    float g_CamYaw = 0.0f;
-    float g_CamPitch = 0.35f;
-    float g_CamDist = 65.0f;
+    CVector operator+(const CVector &o) const { return {x + o.x, y + o.y, z + o.z}; }
+    CVector operator-(const CVector &o) const { return {x - o.x, y - o.y, z - o.z}; }
+    CVector operator*(float s) const { return {x * s, y * s, z * s}; }
 
-    using CGameProcess_t = void(__cdecl *)();
-    using CCameraProcess_t = void(__fastcall *)(uintptr_t self, void *edx);
-    using CHudDraw_t = void(__cdecl *)();
+    float LengthSq() const { return x * x + y * y + z * z; }
+};
 
-    CGameProcess_t oGameProcess = nullptr;
-    CCameraProcess_t oCameraProcess = nullptr;
-    CHudDraw_t oHudDraw = nullptr;
+struct RwMatrix
+{
+    CVector right;
+    uint32_t flags;
+    CVector up;
+    uint32_t pad1;
+    CVector at;
+    uint32_t pad2;
+    CVector pos;
+    uint32_t pad3;
+};
 
-    void LaunchManualSimulation()
+struct CBox
+{
+    CVector m_vecMin;
+    CVector m_vecMax;
+};
+
+struct CSphere
+{
+    CVector m_vecCenter;
+    float m_fRadius;
+};
+
+struct CColSphere
+{
+    CVector m_vecCenter;
+    float m_fRadius;
+    uint8_t m_nMaterial;
+    uint8_t m_nFlags;
+    uint8_t m_nLighting;
+    uint8_t m_nLight;
+};
+
+struct CColBox
+{
+    CVector m_vecMin;
+    CVector m_vecMax;
+    uint8_t m_nMaterial;
+    uint8_t m_nFlags;
+    uint8_t m_nLighting;
+    uint8_t m_nLight;
+};
+
+#pragma pack(push, 1)
+struct CompressedVector
+{
+    int16_t x, y, z;
+    CVector Unpack() const
     {
-        g_Trainer.active = false;
-        Vec3 playerPos = GtaEngine::GetPlayerPosition();
-        Vec3 startPos(playerPos.x + 25.0f, playerPos.y + 25.0f, playerPos.z + 320.0f);
-        Vec3 startVel(-5.0f, -5.0f, -20.0f);
-        float groundZ = GtaEngine::GetGroundZ(startPos.x, startPos.y);
+        constexpr float SCALE = 1.0f / 128.0f;
+        return {x * SCALE, y * SCALE, z * SCALE};
+    }
+};
+#pragma pack(pop)
 
-        g_Rocket.Reset(startPos, startVel, groundZ);
-        g_Controls = RocketControls{};
-        g_CameraMode = 0;
-        g_CamDist = 24.0f;
+struct CColTriangle
+{
+    uint16_t m_nVertA;
+    uint16_t m_nVertB;
+    uint16_t m_nVertC;
+    uint8_t m_nMaterial;
+    uint8_t m_nLight;
+};
+
+struct CCollisionData
+{
+    uint16_t m_nNumSpheres;
+    uint16_t m_nNumBoxes;
+    uint16_t m_nNumTriangles;
+    uint8_t m_nNumLines;
+    uint8_t m_nFlags;
+    CColSphere *m_pSpheres;
+    CColBox *m_pBoxes;
+    void *m_pLines;
+    CompressedVector *m_pVertices;
+    CColTriangle *m_pTriangles;
+    void *m_pTrianglePlanes;
+    uint32_t m_nNumShadowTriangles;
+    uint32_t m_nNumShadowVertices;
+    void *m_pShadowVertices;
+    void *m_pShadowTriangles;
+};
+
+struct CColModel
+{
+    CBox m_boundBox;
+    CSphere m_boundSphere;
+    uint8_t m_nColSlot;
+    uint8_t m_nFlags;
+    uint8_t pad;
+    CCollisionData *m_pColData;
+};
+
+struct CBaseModelInfoRaw
+{
+    uint8_t pad00[0x14];
+    CColModel *m_pColModel; // +0x14
+};
+
+struct CEntityRaw
+{
+    void **vtable;          // +0x00
+    CVector m_posSimple;    // +0x04
+    float m_heading;        // +0x10
+    RwMatrix *m_matrix;     // +0x14
+    void *m_pRwObject;      // +0x18
+    uint32_t m_nFlags;      // +0x1C
+    uint16_t m_nRandomSeed; // +0x20
+    uint16_t m_nModelIndex; // +0x22
+    uint8_t pad24[0x12];
+    uint8_t m_nInfo; // +0x36
+
+    uint8_t GetType() const { return m_nInfo & 0x7; }
+
+    CVector GetPosition() const
+    {
+        if (m_matrix)
+            return m_matrix->pos;
+        return m_posSimple;
     }
 
-    void LaunchPopulationAI()
+    CVector TransformPoint(const CVector &local) const
     {
-        g_Rocket.state = RocketState::Inactive;
-        Vec3 playerPos = GtaEngine::GetPlayerPosition();
-        Vec3 padPos(playerPos.x + 35.0f, playerPos.y + 35.0f, playerPos.z);
-        float groundZ = GtaEngine::GetGroundZ(padPos.x, padPos.y);
-
-        g_Trainer.InitPopulation(padPos, groundZ);
-        g_CameraMode = 0;
-        g_CamDist = 95.0f;
-        g_CamPitch = 0.45f;
+        if (m_matrix)
+        {
+            return {
+                m_matrix->pos.x + m_matrix->right.x * local.x + m_matrix->up.x * local.y + m_matrix->at.x * local.z,
+                m_matrix->pos.y + m_matrix->right.y * local.x + m_matrix->up.y * local.y + m_matrix->at.y * local.z,
+                m_matrix->pos.z + m_matrix->right.z * local.x + m_matrix->up.z * local.y + m_matrix->at.z * local.z};
+        }
+        float c = std::cos(m_heading);
+        float s = std::sin(m_heading);
+        return {
+            m_posSimple.x + (local.x * c - local.y * s),
+            m_posSimple.y + (local.x * s + local.y * c),
+            m_posSimple.z + local.z};
     }
+};
 
-    void UpdateInput(float dt)
+struct CPoolRaw
+{
+    uint8_t *m_pObjects;
+    uint8_t *m_byteMap;
+    int32_t m_nSize;
+    int32_t m_nFirstFree;
+};
+
+struct DebugVertex
+{
+    float x, y, z;
+    D3DCOLOR color;
+};
+
+typedef bool(__cdecl *ProcessLineOfSight_t)(
+    const CVector &origin, const CVector &target,
+    uint8_t *outColPoint, CEntityRaw *&outEntity,
+    bool buildings, bool vehicles, bool peds, bool objects,
+    bool dummies, bool doSeeThroughCheck, bool doCameraIgnoreCheck, bool doShootThroughCheck);
+
+typedef void(__cdecl *HudDraw_t)();
+HudDraw_t oHudDraw = nullptr;
+
+int g_nDebugMode = 1;
+bool g_bXrayMode = false;
+bool g_bPrevF9 = false;
+bool g_bPrevF10 = false;
+
+std::vector<DebugVertex> g_LineVertices;
+
+template <typename T>
+T ReadMem(uintptr_t addr)
+{
+    T val{};
+    std::memcpy(&val, reinterpret_cast<const void *>(addr), sizeof(T));
+    return val;
+}
+
+inline RwMatrix *GetActiveRwCameraMatrix()
+{
+    uintptr_t rwCam = ReadMem<uintptr_t>(ADDR_SCENE_RWCAMERA);
+    if (!rwCam)
+        return nullptr;
+    uintptr_t rwFrame = ReadMem<uintptr_t>(rwCam + 0x04);
+    if (!rwFrame)
+        return nullptr;
+    return reinterpret_cast<RwMatrix *>(rwFrame + 0x50);
+}
+
+inline void AddLine(const CVector &a, const CVector &b, D3DCOLOR color)
+{
+    g_LineVertices.push_back({a.x, a.y, a.z, color});
+    g_LineVertices.push_back({b.x, b.y, b.z, color});
+}
+
+void AddTransformedBox(const CEntityRaw *ent, const CVector &minPt, const CVector &maxPt, D3DCOLOR color)
+{
+    CVector p000 = ent->TransformPoint({minPt.x, minPt.y, minPt.z});
+    CVector p100 = ent->TransformPoint({maxPt.x, minPt.y, minPt.z});
+    CVector p110 = ent->TransformPoint({maxPt.x, maxPt.y, minPt.z});
+    CVector p010 = ent->TransformPoint({minPt.x, maxPt.y, minPt.z});
+
+    CVector p001 = ent->TransformPoint({minPt.x, minPt.y, maxPt.z});
+    CVector p101 = ent->TransformPoint({maxPt.x, minPt.y, maxPt.z});
+    CVector p111 = ent->TransformPoint({maxPt.x, maxPt.y, maxPt.z});
+    CVector p011 = ent->TransformPoint({minPt.x, maxPt.y, maxPt.z});
+
+    AddLine(p000, p100, color);
+    AddLine(p100, p110, color);
+    AddLine(p110, p010, color);
+    AddLine(p010, p000, color);
+
+    AddLine(p001, p101, color);
+    AddLine(p101, p111, color);
+    AddLine(p111, p011, color);
+    AddLine(p011, p001, color);
+
+    AddLine(p000, p001, color);
+    AddLine(p100, p101, color);
+    AddLine(p110, p111, color);
+    AddLine(p010, p011, color);
+}
+
+void AddTransformedSphere(const CEntityRaw *ent, const CVector &localCenter, float radius, D3DCOLOR color)
+{
+    constexpr int SEGMENTS = 8;
+    constexpr float STEP = (2.0f * 3.14159265f) / SEGMENTS;
+
+    CVector worldCenter = ent->TransformPoint(localCenter);
+
+    for (int i = 0; i < SEGMENTS; ++i)
     {
+        float a0 = i * STEP;
+        float a1 = (i + 1) * STEP;
+        float c0 = std::cos(a0) * radius, s0 = std::sin(a0) * radius;
+        float c1 = std::cos(a1) * radius, s1 = std::sin(a1) * radius;
 
-        // F10 — Переключение скорости симуляции (1x -> 15x -> 50x)
-        static bool prevF10 = false;
-        bool curF10 = (GetAsyncKeyState(VK_F10) & 0x8000) != 0;
-        if (curF10 && !prevF10)
-        {
-            if (g_SimSpeed == 1)
-                g_SimSpeed = 15;
-            else if (g_SimSpeed == 15)
-                g_SimSpeed = 50;
-            else
-                g_SimSpeed = 1;
-        }
-        prevF10 = curF10;
-
-        // f11
-        static bool prevF11 = false;
-        bool curF11 = (GetAsyncKeyState(VK_F11) & 0x8000) != 0;
-        if (curF11 && !prevF11 && g_Trainer.active)
-        {
-            int nextStage = ((int)g_Trainer.stage % 4) + 1;
-            g_Trainer.SetStage((CurriculumStage)nextStage);
-        }
-        prevF11 = curF11;
-
-        // F7 — Ручной одиночный тест
-        static bool prevF7 = false;
-        bool curF7 = (GetAsyncKeyState(VK_F7) & 0x8000) != 0;
-        if (curF7 && !prevF7)
-        {
-            LaunchManualSimulation();
-        }
-        prevF7 = curF7;
-
-        // F9 — Запуск популяции из 20 ракет (2 нейросети: Тяга + Руление)
-        static bool prevF9 = false;
-        bool curF9 = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
-        if (curF9 && !prevF9)
-        {
-            LaunchPopulationAI();
-        }
-        prevF9 = curF9;
-
-        // Numpad 0 — Переключение режима камеры
-        static bool prevNum0 = false;
-        bool curNum0 = ((GetAsyncKeyState(VK_NUMPAD0) & 0x8000) != 0) || ((GetAsyncKeyState(VK_INSERT) & 0x8000) != 0);
-        if (curNum0 && !prevNum0)
-        {
-            g_CameraMode = (g_CameraMode + 1) % 3;
-        }
-        prevNum0 = curNum0;
-
-        // Вращение и зум камеры работают в обоих режимах
-        if (GetAsyncKeyState(VK_LEFT) & 0x8000)
-            g_CamYaw -= 1.6f * dt;
-        if (GetAsyncKeyState(VK_RIGHT) & 0x8000)
-            g_CamYaw += 1.6f * dt;
-        if (GetAsyncKeyState(VK_UP) & 0x8000)
-            g_CamPitch = std::min(1.45f, g_CamPitch + 1.2f * dt);
-        if (GetAsyncKeyState(VK_DOWN) & 0x8000)
-            g_CamPitch = std::max(0.05f, g_CamPitch - 1.2f * dt);
-        if (GetAsyncKeyState(VK_ADD) & 0x8000)
-            g_CamDist = std::max(12.0f, g_CamDist - 35.0f * dt);
-        if (GetAsyncKeyState(VK_SUBTRACT) & 0x8000)
-            g_CamDist = std::min(220.0f, g_CamDist + 35.0f * dt);
-
-        if (g_Rocket.state != RocketState::Flying)
-        {
-            g_Controls.pitch = 0.0f;
-            g_Controls.yaw = 0.0f;
-            g_Controls.roll = 0.0f;
-            return;
-        }
-
-        float pitch = 0.0f, yaw = 0.0f, roll = 0.0f;
-        if (GetAsyncKeyState('W') & 0x8000)
-            pitch += 1.0f;
-        if (GetAsyncKeyState('S') & 0x8000)
-            pitch -= 1.0f;
-        if (GetAsyncKeyState('A') & 0x8000)
-            yaw -= 1.0f;
-        if (GetAsyncKeyState('D') & 0x8000)
-            yaw += 1.0f;
-        if (GetAsyncKeyState('Q') & 0x8000)
-            roll += 1.0f;
-        if (GetAsyncKeyState('E') & 0x8000)
-            roll -= 1.0f;
-
-        g_Controls.pitch = pitch;
-        g_Controls.yaw = yaw;
-        g_Controls.roll = roll;
-
-        if (GetAsyncKeyState(VK_SPACE) & 0x8000)
-        {
-            g_Controls.throttle = 1.0f;
-        }
-        else
-        {
-            g_Controls.throttle = 0.0f;
-        }
-    }
-
-    void __cdecl Hook_CGameProcess()
-    {
-        oGameProcess();
-        if (GtaEngine::IsPaused())
-            return;
-
-        float dt = GtaEngine::GetDeltaTime();
-        UpdateInput(dt);
-
-        if (g_Trainer.active)
-        {
-            for (int step = 0; step < g_SimSpeed; ++step)
-            {
-                g_Trainer.StepAll(dt);
-                if (g_SimSpeed == 1)
-                {
-                    for (const auto &agent : g_Trainer.agents)
-                    {
-                        if (agent.physics.state == RocketState::Crashed && !agent.timedOut && agent.physics.altitudeAGL <= 0.01f)
-                        {
-                            GtaEngine::TriggerExplosion(agent.physics.pos);
-                        }
-                    }
-                }
-            }
-
-            // Вызываем звук ОДИН раз за кадр (после цикла симуляции) для первой летящей ракеты с работающим двигателем
-            const RocketAgent *activeShip = nullptr;
-            for (const auto &ag : g_Trainer.agents)
-            {
-                if (ag.physics.state == RocketState::Flying && ag.physics.throttle > 0.02f)
-                {
-                    activeShip = &ag;
-                    break;
-                }
-            }
-            if (!activeShip && !g_Trainer.agents.empty())
-            {
-                activeShip = &g_Trainer.agents.at(0);
-            }
-
-            if (activeShip)
-            {
-                RocketAudio::Update(
-                    activeShip->physics.pos,
-                    activeShip->physics.vel,
-                    activeShip->physics.throttle,
-                    activeShip->physics.altitudeAGL,
-                    activeShip->physics.state == RocketState::Flying);
-            }
-            else
-            {
-                RocketAudio::Update(Vec3(), Vec3(), 0.0f, 0.0f, false);
-            }
-        }
-        else if (g_Rocket.state == RocketState::Flying)
-        {
-            float groundZ = GtaEngine::GetGroundZ(g_Rocket.pos.x, g_Rocket.pos.y);
-            g_Rocket.Step(dt, g_Controls, groundZ);
-
-            RocketAudio::Update(
-                g_Rocket.pos,
-                g_Rocket.vel,
-                g_Rocket.throttle,
-                g_Rocket.altitudeAGL,
-                true);
-
-            if (g_Rocket.state == RocketState::Crashed)
-            {
-                GtaEngine::TriggerExplosion(g_Rocket.pos);
-            }
-        }
-        else
-        {
-            RocketAudio::Update(Vec3(), Vec3(), 0.0f, 0.0f, false);
-        }
-    }
-
-    void __fastcall Hook_CCameraProcess(uintptr_t self, void *edx)
-    {
-        oCameraProcess(self, edx);
-
-        if (g_Trainer.active)
-        {
-            float centerX = (g_Trainer.stage == CurriculumStage::Stage4_SoloDemo)
-                                ? (g_Trainer.padCenter.x + 18.0f)
-                                : g_Trainer.padCenter.x;
-
-            Vec3 focusPos = Vec3(centerX, g_Trainer.padCenter.y, g_Trainer.padGroundZ + 45.0f);
-            float avgZ = 0.0f;
-            int flying = 0;
-            for (const auto &a : g_Trainer.agents)
-            {
-                if (a.physics.state == RocketState::Flying)
-                {
-                    avgZ += a.physics.pos.z;
-                    flying++;
-                }
-            }
-            if (flying > 0)
-            {
-                focusPos.z = (avgZ / (float)flying) * 0.65f + (g_Trainer.padGroundZ + 15.0f) * 0.35f;
-            }
-
-            if (g_CameraMode == 0)
-            {
-                GtaEngine::SetCameraOrbit(focusPos, g_CamYaw, g_CamPitch, g_CamDist);
-            }
-            else if (g_CameraMode == 1)
-            {
-                Vec3 playerEye = GtaEngine::GetPlayerPosition() + Vec3(0.0f, 0.0f, 1.2f);
-                GtaEngine::SetCameraLookFromGround(playerEye, focusPos);
-            }
-            return;
-        }
-
-        if (g_Rocket.state == RocketState::Inactive)
-            return;
-
-        if (g_CameraMode == 0)
-        {
-            GtaEngine::SetCameraOrbit(g_Rocket.pos, g_CamYaw, g_CamPitch, g_CamDist);
-        }
-        else if (g_CameraMode == 1)
-        {
-            Vec3 playerEye = GtaEngine::GetPlayerPosition() + Vec3(0.0f, 0.0f, 1.2f);
-            GtaEngine::SetCameraLookFromGround(playerEye, g_Rocket.pos);
-        }
-    }
-
-    void __cdecl Hook_CHudDraw()
-    {
-        // 1. Сначала рисуем 3D-объекты в мире
-        if (g_Trainer.active)
-        {
-            RocketRenderer::RenderLandingPad(g_Trainer.padCenter, g_Trainer.padGroundZ, 14.0f);
-            if (g_Trainer.stage == CurriculumStage::Stage4_SoloDemo)
-            {
-                RocketRenderer::RenderLandingPad(g_Trainer.padCenter2, g_Trainer.padGroundZ, 14.0f);
-            }
-            for (size_t i = 0; i < g_Trainer.agents.size(); ++i)
-            {
-                const auto &agent = g_Trainer.agents.at(i);
-                RocketRenderer::Render(agent.physics, agent.controls);
-                // if (i == 0 || g_Trainer.stage == CurriculumStage::Stage4_SoloDemo)
-                // {
-                //     RocketRenderer::RenderTrajectory(agent.physics, agent.targetPad, g_Trainer.padGroundZ);
-                // }
-            }
-        }
-
-        else
-        {
-            RocketRenderer::Render(g_Rocket, g_Controls);
-        }
-
-        // 2. Затем стандартный HUD игры (один раз!)
-        oHudDraw();
-
-        char buf[160];
-        RwRGBA white = {245, 245, 245, 255};
-        RwRGBA cyan = {100, 220, 255, 255};
-        RwRGBA yellow = {255, 210, 80, 255};
-        RwRGBA green = {80, 255, 120, 255};
-        RwRGBA red = {255, 85, 85, 255};
-
-        if (g_Trainer.active)
-        {
-            float y = 275.0f;
-            const float step = 20.0f;
-
-            const char *stageTitle = "STAGE 1/4: STEER NET (Horizontal Approach)";
-            if (g_Trainer.stage == CurriculumStage::Stage2_VerticalThrust)
-            {
-                stageTitle = "STAGE 2/4: THRUST NET (Vertical Hover Slam)";
-            }
-            else if (g_Trainer.stage == CurriculumStage::Stage3_Combined)
-            {
-                stageTitle = "STAGE 3/4: COMBINED DUAL-NN TRAINING";
-            }
-            else if (g_Trainer.stage == CurriculumStage::Stage4_SoloDemo)
-            {
-                stageTitle = "STAGE 4/4: TRAINED AUTOPILOT (SOLO DEMO)";
-            }
-
-            std::snprintf(buf, sizeof(buf), "=== %s ===", stageTitle);
-            GtaEngine::DrawHudText(25.0f, y, buf, cyan);
-            y += step;
-
-            int activeRockets = 0;
-            for (const auto &a : g_Trainer.agents)
-            {
-                if (a.physics.state == RocketState::Flying)
-                    activeRockets++;
-            }
-
-            std::snprintf(buf, sizeof(buf), "GENERATION: %d   |   FLYING: %d / %d", g_Trainer.generation, activeRockets, (int)g_Trainer.agents.size());
-            GtaEngine::DrawHudText(25.0f, y, buf, white);
-            y += step;
-
-            std::snprintf(buf, sizeof(buf), "LAST LANDED: %d / %d   |   RECORD: %d / %d", g_Trainer.landedCount, g_Trainer.populationSize, g_Trainer.bestLandedEver, g_Trainer.populationSize);
-            GtaEngine::DrawHudText(25.0f, y, buf, (g_Trainer.landedCount > 0) ? green : yellow);
-            y += step;
-
-            std::snprintf(buf, sizeof(buf), "BEST PAD ACCURACY: %.1f m   |   BEST V/S: %.1f m/s", g_Trainer.bestPadError, g_Trainer.bestVertSpeed);
-            GtaEngine::DrawHudText(25.0f, y, buf, white);
-            y += step;
-
-            std::snprintf(buf, sizeof(buf), "SIM SPEED: %dx %s", g_SimSpeed, (g_SimSpeed > 1) ? "(VISUAL TURBO)" : "(NORMAL)");
-            GtaEngine::DrawHudText(25.0f, y, buf, (g_SimSpeed > 1) ? green : white);
-            y += step;
-
-            // Телеметрия ведущей ракеты (внутри блока g_Trainer.active!)
-            if (!g_Trainer.agents.empty())
-            {
-                const RocketPhysics &lead = g_Trainer.agents.at(0).physics;
-                float dx = g_Trainer.padCenter.x - lead.pos.x;
-                float dy = g_Trainer.padCenter.y - lead.pos.y;
-                float padDist = std::sqrt(dx * dx + dy * dy);
-                float hSpd = std::sqrt(lead.vel.x * lead.vel.x + lead.vel.y * lead.vel.y);
-                int thrPct = (int)(lead.throttle * 100.0f + 0.5f);
-                int fuelPct = (int)((lead.fuelMass / lead.maxFuelMass) * 100.0f + 0.5f);
-
-                y += 6.0f;
-                GtaEngine::DrawHudText(25.0f, y, "--- LEAD BOOSTER TELEMETRY ---", yellow);
-                y += step;
-
-                std::snprintf(buf, sizeof(buf), "ALTITUDE: %.1f m   |   PAD OFFSET: %.1f m", lead.altitudeAGL, padDist);
-                GtaEngine::DrawHudText(25.0f, y, buf, white);
-                y += step;
-
-                std::snprintf(buf, sizeof(buf), "V/S: %+.1f m/s   |   H/S: %.1f m/s   |   TILT: %.1f deg", lead.vel.z, hSpd, lead.tiltDeg);
-                GtaEngine::DrawHudText(25.0f, y, buf, (lead.tiltDeg < 3.0f && lead.altitudeAGL < 15.0f) ? green : white);
-                y += step;
-
-                std::snprintf(buf, sizeof(buf), "THROTTLE: %d%%   |   FUEL: %d%% (%.0f kg)", thrPct, fuelPct, lead.fuelMass);
-                GtaEngine::DrawHudText(25.0f, y, buf, cyan);
-                y += step;
-            }
-
-            GtaEngine::DrawHudText(25.0f, y, "CTRL: F10 - Speed 1x/15x/50x | F11 - Next Stage | Num0 - Camera | F7 - Manual", cyan);
-            y += step;
-            GtaEngine::DrawHudText(25.0f, y, RocketAudio::GetDebugStatus(), green);
-
-            return;
-        }
-
-        if (g_Rocket.state == RocketState::Inactive)
-        {
-            GtaEngine::DrawHudText(25.0f, 275.0f, "[FALCON-9 SIM] F7: Manual Test | F9: Launch Dual-NN AI Population (24 Rockets)", {200, 220, 255, 255});
-            return;
-        }
-
-        float y = 210.0f;
-        const float step = 20.0f;
-
-        GtaEngine::DrawHudText(25.0f, y, "=== FALCON-9 LANDING TELEMETRY (MANUAL) ===", cyan);
-        y += step;
-
-        std::snprintf(buf, sizeof(buf), "ALTITUDE (AGL):  %.1f m", g_Rocket.altitudeAGL);
-        GtaEngine::DrawHudText(25.0f, y, buf, white);
-        y += step;
-
-        float horizSpeed = std::sqrt(g_Rocket.vel.x * g_Rocket.vel.x + g_Rocket.vel.y * g_Rocket.vel.y);
-        RwRGBA vsColor = (g_Rocket.vel.z < -8.0f && g_Rocket.altitudeAGL < 60.0f) ? red : white;
-        std::snprintf(buf, sizeof(buf), "VERT SPEED:      %+.1f m/s   |   HORIZ: %.1f m/s", g_Rocket.vel.z, horizSpeed);
-        GtaEngine::DrawHudText(25.0f, y, buf, vsColor);
-        y += step;
-
-        RwRGBA tiltColor = (g_Rocket.tiltDeg > 15.0f) ? red : white;
-        std::snprintf(buf, sizeof(buf), "TILT ANGLE:      %.1f deg", g_Rocket.tiltDeg);
-        GtaEngine::DrawHudText(25.0f, y, buf, tiltColor);
-        y += step;
-
-        int throttlePct = (int)(g_Rocket.throttle * 100.0f + 0.5f);
-        int fuelPct = (int)((g_Rocket.fuelMass / g_Rocket.maxFuelMass) * 100.0f + 0.5f);
-        std::snprintf(buf, sizeof(buf), "THROTTLE:        %d%%   |   FUEL: %d%% (%.0f kg)", throttlePct, fuelPct, g_Rocket.fuelMass);
-        GtaEngine::DrawHudText(25.0f, y, buf, (fuelPct < 15) ? red : yellow);
-        y += step;
-
-        if (g_Rocket.state == RocketState::Flying)
-        {
-            GtaEngine::DrawHudText(25.0f, y, "CTRL: W/A/S/D - Steer | Hold SPACE - Thrust | F7 - Reset | F9 - AI Swarm", cyan);
-        }
-        else if (g_Rocket.state == RocketState::Landed)
-        {
-            GtaEngine::DrawHudText(25.0f, y, "STATUS: TOUCHDOWN CONFIRMED! (F7 - Retry | F9 - AI Swarm)", green);
-        }
-        else if (g_Rocket.state == RocketState::Crashed)
-        {
-            GtaEngine::DrawHudText(25.0f, y, "STATUS: RUD / CRASHED! (F7 - Retry | F9 - AI Swarm)", red);
-        }
-    }
-
-    DWORD WINAPI InitThread(LPVOID)
-    {
-        while (!GtaEngine::IsGameReady())
-        {
-            Sleep(100);
-        }
-        if (MH_Initialize() != MH_OK)
-            return 0;
-        MH_CreateHook((LPVOID)0x53BEE0, &Hook_CGameProcess, (LPVOID *)&oGameProcess);
-        MH_CreateHook((LPVOID)0x52B730, &Hook_CCameraProcess, (LPVOID *)&oCameraProcess);
-        MH_CreateHook((LPVOID)0x58FAE0, &Hook_CHudDraw, (LPVOID *)&oHudDraw);
-        MH_EnableHook(MH_ALL_HOOKS);
-        return 0;
+        AddLine({worldCenter.x + c0, worldCenter.y + s0, worldCenter.z},
+                {worldCenter.x + c1, worldCenter.y + s1, worldCenter.z}, color);
+        AddLine({worldCenter.x + c0, worldCenter.y, worldCenter.z + s0},
+                {worldCenter.x + c1, worldCenter.y, worldCenter.z + s1}, color);
+        AddLine({worldCenter.x, worldCenter.y + c0, worldCenter.z + s0},
+                {worldCenter.x, worldCenter.y + c1, worldCenter.z + s1}, color);
     }
 }
-BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID)
+
+void CollectEntityCollision(CEntityRaw *ent, const CVector &camPos, float maxDistSq, bool drawTriangles)
 {
-    if (ul_reason_for_call == DLL_PROCESS_ATTACH)
+    if (!ent)
+        return;
+    if (ent->m_nFlags & (1 << 11))
+        return;
+    if (g_LineVertices.size() >= 14000)
+        return;
+
+    CVector pos = ent->GetPosition();
+    if ((pos - camPos).LengthSq() > maxDistSq)
+        return;
+
+    CBaseModelInfoRaw **modelPtrs = reinterpret_cast<CBaseModelInfoRaw **>(ADDR_MODEL_INFO_PTRS);
+    if (!modelPtrs || ent->m_nModelIndex >= 20000)
+        return;
+
+    CBaseModelInfoRaw *modelInfo = modelPtrs[ent->m_nModelIndex];
+    if (!modelInfo || !modelInfo->m_pColModel)
+        return;
+
+    CColModel *colModel = modelInfo->m_pColModel;
+    uint8_t type = ent->GetType();
+
+    // 1. Габаритный Bounding Box (зелёный) для машин, педов, объектов и пропов
+    if (type != 1)
+    {
+        AddTransformedBox(ent, colModel->m_boundBox.m_vecMin, colModel->m_boundBox.m_vecMax, D3DCOLOR_ARGB(140, 60, 255, 110));
+    }
+
+    CCollisionData *colData = colModel->m_pColData;
+    if (!colData)
+        return;
+
+    // 2. Сферы коллизий (жёлтый)
+    if (colData->m_pSpheres && colData->m_nNumSpheres > 0 && colData->m_nNumSpheres < 64)
+    {
+        for (uint16_t i = 0; i < colData->m_nNumSpheres; ++i)
+        {
+            const CColSphere &sph = colData->m_pSpheres[i];
+            AddTransformedSphere(ent, sph.m_vecCenter, sph.m_fRadius, D3DCOLOR_ARGB(110, 255, 220, 40));
+        }
+    }
+
+    // 3. Боксы коллизий (голубой)
+    if (colData->m_pBoxes && colData->m_nNumBoxes > 0 && colData->m_nNumBoxes < 64)
+    {
+        for (uint16_t i = 0; i < colData->m_nNumBoxes; ++i)
+        {
+            const CColBox &box = colData->m_pBoxes[i];
+            AddTransformedBox(ent, box.m_vecMin, box.m_vecMax, D3DCOLOR_ARGB(210, 40, 200, 255));
+        }
+    }
+
+    // 4. Треугольная сетка CColTriangle (для заборов, объектов, машин и здания под прицелом)
+    bool showMesh = drawTriangles || (type == 4) || (type == 5);
+    if (showMesh && colData->m_pTriangles && colData->m_pVertices && colData->m_nNumTriangles > 0 && colData->m_nNumTriangles < 1500)
+    {
+        D3DCOLOR triColor = (type == 1) ? D3DCOLOR_ARGB(110, 255, 110, 60) : D3DCOLOR_ARGB(160, 255, 80, 180);
+
+        for (uint16_t i = 0; i < colData->m_nNumTriangles; ++i)
+        {
+            if (g_LineVertices.size() >= 14000)
+                break;
+
+            const CColTriangle &tri = colData->m_pTriangles[i];
+            CVector locA = colData->m_pVertices[tri.m_nVertA].Unpack();
+            CVector locB = colData->m_pVertices[tri.m_nVertB].Unpack();
+            CVector locC = colData->m_pVertices[tri.m_nVertC].Unpack();
+            if ((locA.x == 0.0f && locA.y == 0.0f && locA.z == 0.0f) ||
+                (locB.x == 0.0f && locB.y == 0.0f && locB.z == 0.0f) ||
+                (locC.x == 0.0f && locC.y == 0.0f && locC.z == 0.0f))
+            {
+                continue;
+            }
+            CVector vA = ent->TransformPoint(locA);
+            CVector vB = ent->TransformPoint(locB);
+            CVector vC = ent->TransformPoint(locC);
+            AddLine(vA, vB, triColor);
+            AddLine(vB, vC, triColor);
+            AddLine(vC, vA, triColor);
+        }
+    }
+}
+void ScanPool(uintptr_t poolPtrAddr, size_t elemStride, const CVector &camPos, float maxDistSq, bool drawTriangles)
+{
+    CPoolRaw *pool = ReadMem<CPoolRaw *>(poolPtrAddr);
+    if (!pool || !pool->m_pObjects || !pool->m_byteMap || pool->m_nSize <= 0)
+        return;
+    for (int32_t i = 0; i < pool->m_nSize; ++i)
+    {
+        if ((pool->m_byteMap[i] & 0x80) == 0)
+        {
+            CEntityRaw *ent = reinterpret_cast<CEntityRaw *>(pool->m_pObjects + i * elemStride);
+            CollectEntityCollision(ent, camPos, maxDistSq, drawTriangles);
+        }
+    }
+}
+void RenderCollisionWireframe()
+{
+    bool f9 = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
+    bool f10 = (GetAsyncKeyState(VK_F10) & 0x8000) != 0;
+    if (f9 && !g_bPrevF9)
+    {
+        g_nDebugMode = (g_nDebugMode + 1) % 3;
+    }
+    if (f10 && !g_bPrevF10)
+    {
+        g_bXrayMode = !g_bXrayMode;
+    }
+    g_bPrevF9 = f9;
+    g_bPrevF10 = f10;
+    if (g_nDebugMode == 0)
+        return;
+    IDirect3DDevice9 *device = ReadMem<IDirect3DDevice9 *>(ADDR_D3D9_DEVICE);
+    RwMatrix *camMat = GetActiveRwCameraMatrix();
+    if (!device || !camMat)
+        return;
+    g_LineVertices.clear();
+    if (g_LineVertices.capacity() < 16384)
+    {
+        g_LineVertices.reserve(16384);
+    }
+    CVector camPos = camMat->pos;
+    // Сканируем пулы машин (110 слотов), педов (140), динамических объектов (350) и уличных пропов (2500)
+    ScanPool(ADDR_POOL_VEHICLES, 0xA18, camPos, 22.0f * 22.0f, g_nDebugMode == 2);
+    ScanPool(ADDR_POOL_PEDS, 0x7C4, camPos, 16.0f * 16.0f, false);
+    ScanPool(ADDR_POOL_OBJECTS, 0x19C, camPos, 22.0f * 22.0f, true);
+    ScanPool(ADDR_POOL_DUMMIES, 0x38, camPos, 20.0f * 20.0f, true);
+    // В Режиме 2 подсвечиваем сетку здания/забора/земли перед камерой
+    if (g_nDebugMode == 2)
+    {
+        auto fnLOS = reinterpret_cast<ProcessLineOfSight_t>(ADDR_PROCESS_LINE_OF_SIGHT);
+        uint8_t colPointBuf[0x34]{};
+        CEntityRaw *lookEntity = nullptr;
+        CVector rayStart = camPos + camMat->at * 1.5f;
+        CVector rayEnd = camPos + camMat->at * 50.0f;
+        if (fnLOS(rayStart, rayEnd, colPointBuf, lookEntity, true, false, false, true, true, false, true, false))
+        {
+            if (lookEntity)
+            {
+                CollectEntityCollision(lookEntity, camPos, 999999.0f, true);
+            }
+        }
+    }
+    if (g_LineVertices.empty())
+        return;
+    // Сохраняем матрицы D3D9 (чтобы не ломать 2D-чат SA-MP и эффекты нитро на ЛКМ)
+    D3DMATRIX prevWorld{}, prevView{};
+    device->GetTransform(D3DTS_WORLD, &prevWorld);
+    device->GetTransform(D3DTS_VIEW, &prevView);
+    CVector rx = {-camMat->right.x, -camMat->right.y, -camMat->right.z};
+    CVector uy = camMat->up;
+    CVector az = camMat->at;
+    D3DMATRIX viewMat{};
+    viewMat._11 = rx.x;
+    viewMat._12 = uy.x;
+    viewMat._13 = az.x;
+    viewMat._14 = 0.0f;
+    viewMat._21 = rx.y;
+    viewMat._22 = uy.y;
+    viewMat._23 = az.y;
+    viewMat._24 = 0.0f;
+    viewMat._31 = rx.z;
+    viewMat._32 = uy.z;
+    viewMat._33 = az.z;
+    viewMat._34 = 0.0f;
+    viewMat._41 = -(rx.x * camPos.x + rx.y * camPos.y + rx.z * camPos.z);
+    viewMat._42 = -(uy.x * camPos.x + uy.y * camPos.y + uy.z * camPos.z);
+    viewMat._43 = -(az.x * camPos.x + az.y * camPos.y + az.z * camPos.z);
+    viewMat._44 = 1.0f;
+    D3DMATRIX identityMat{};
+    identityMat._11 = identityMat._22 = identityMat._33 = identityMat._44 = 1.0f;
+    device->SetTransform(D3DTS_WORLD, &identityMat);
+    device->SetTransform(D3DTS_VIEW, &viewMat);
+    device->SetTexture(0, nullptr);
+    device->SetVertexShader(nullptr);
+    device->SetPixelShader(nullptr);
+    device->SetRenderState(D3DRS_LIGHTING, FALSE);
+    device->SetRenderState(D3DRS_FOGENABLE, FALSE);
+    device->SetRenderState(D3DRS_ZENABLE, g_bXrayMode ? FALSE : TRUE);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    device->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE);
+    UINT lineCount = static_cast<UINT>(g_LineVertices.size() / 2);
+    device->DrawPrimitiveUP(D3DPT_LINELIST, lineCount, g_LineVertices.data(), sizeof(DebugVertex));
+    // Возвращаем исходные матрицы для рендера чата SA-MP и HUD
+    device->SetTransform(D3DTS_WORLD, &prevWorld);
+    device->SetTransform(D3DTS_VIEW, &prevView);
+    device->SetRenderState(D3DRS_ZENABLE, TRUE);
+}
+void __cdecl hkHudDraw()
+{
+    RenderCollisionWireframe();
+    oHudDraw();
+}
+DWORD WINAPI InitThread(LPVOID)
+{
+    while (ReadMem<uintptr_t>(ADDR_D3D9_DEVICE) == 0)
+    {
+        Sleep(100);
+    }
+    if (MH_Initialize() == MH_OK)
+    {
+        MH_CreateHook(reinterpret_cast<void *>(ADDR_CHUD_DRAW), reinterpret_cast<void *>(&hkHudDraw), reinterpret_cast<void **>(&oHudDraw));
+        MH_EnableHook(MH_ALL_HOOKS);
+    }
+    return 0;
+}
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID lpReserved)
+{
+    if (reason == DLL_PROCESS_ATTACH)
     {
         DisableThreadLibraryCalls(hModule);
         CreateThread(nullptr, 0, InitThread, nullptr, 0, nullptr);
     }
-    else if (ul_reason_for_call == DLL_PROCESS_DETACH)
+    else if (reason == DLL_PROCESS_DETACH && lpReserved == nullptr)
     {
-        RocketAudio::Shutdown();
         MH_DisableHook(MH_ALL_HOOKS);
         MH_Uninitialize();
     }
