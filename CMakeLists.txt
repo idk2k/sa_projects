@@ -4,10 +4,9 @@ project(VehicleTint CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Флаг полной сборки (по умолчанию выключен — собирается только основной проект)
-option(FULL_BUILD "Собирать также архивные проекты (FalconLanding)" OFF)
+option(FULL_BUILD "Build archived projects (FalconLanding)" OFF)
 
-set(GTA_SA_DIR "G:\\GTA San Andreas - SAMP" CACHE PATH "Путь к корневой папке GTA San Andreas")
+set(GTA_SA_DIR "G:\\GTA San Andreas - SAMP" CACHE PATH "Path to the GTA San Andreas folder")
 
 
 include(FetchContent)
@@ -17,14 +16,37 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(minhook)
 
+FetchContent_Declare(
+    imgui
+    GIT_REPOSITORY https://github.com/ocornut/imgui.git
+)
+FetchContent_MakeAvailable(imgui)
+
+add_library(imgui_dx9 STATIC
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_dx9.cpp
+)
+
+target_include_directories(imgui_dx9 PUBLIC
+    ${imgui_SOURCE_DIR}
+    ${imgui_SOURCE_DIR}/backends
+)
+
+target_link_libraries(imgui_dx9 PUBLIC d3d9)
+
 # =====================================================
-# 1. Основной проект (собирается всегда)
+# 1. Main Project
 # =====================================================
 add_library(VehicleTint SHARED 
     src/main.cpp
+    src/CursorManager.cpp
 )
 
-target_link_libraries(VehicleTint PRIVATE minhook)
+target_link_libraries(VehicleTint PRIVATE minhook imgui_dx9 d3d9)
 
 set_target_properties(VehicleTint PROPERTIES
     PREFIX ""
@@ -36,15 +58,15 @@ if(EXISTS "${GTA_SA_DIR}")
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<TARGET_FILE:VehicleTint>"
             "${GTA_SA_DIR}/$<TARGET_FILE_NAME:VehicleTint>"
-        COMMENT "Копирование $<TARGET_FILE_NAME:VehicleTint> в папку с игрой..."
+        COMMENT "Copying $<TARGET_FILE_NAME:VehicleTint> to game folder..."
     )
 else()
-    message(WARNING "Папка GTA SA не найдена по пути: ${GTA_SA_DIR}. Автокопирование отключено.")
+    message(WARNING "Folder GTA SA doesn`t finded at path: ${GTA_SA_DIR}. Auto-copy disabled...")
 endif()
 
 # =====================================================
-# 2. Архивные проекты (подключаются только при FULL_BUILD=ON)
+# 2. Archive Projects (FULL_BUILD=ON)
 # =====================================================
 if(FULL_BUILD)
-    add_subdirectory(src/archive/falcon_landing_latest)
+    add_subdirectory(src/archive/falcon_landing)
 endif()
