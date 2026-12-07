@@ -38,15 +38,17 @@ target_include_directories(imgui_dx9 PUBLIC
 
 target_link_libraries(imgui_dx9 PUBLIC d3d9)
 
+# GTASA UI Module (for imgui)
+add_subdirectory(modules/GTASA_UI)
+
 # =====================================================
 # 1. Main Project
 # =====================================================
 add_library(VehicleTint SHARED 
     src/main.cpp
-    src/CursorManager.cpp
 )
 
-target_link_libraries(VehicleTint PRIVATE minhook imgui_dx9 d3d9)
+target_link_libraries(VehicleTint PRIVATE GTASA_UI minhook)
 
 set_target_properties(VehicleTint PROPERTIES
     PREFIX ""
