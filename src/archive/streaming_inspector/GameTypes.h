@@ -1,11 +1,6 @@
 #pragma once
-#include <cstdint>
 #include <cstddef>
-#include <mutex>
-
-#define CAST(T, expr) ((T)(expr))
-#define READ_MEM(T, addr) (*((T*)(addr)))
-#define REF_MEM(T, addr) (*((T*)(addr)))
+#include <cstdint>
 
 // Адреса памяти GTA SA 1.0 US
 constexpr uintptr_t ADDR_HWND                 = 0xC97C1C;
@@ -22,14 +17,12 @@ constexpr uintptr_t ADDR_MS_INFO_FOR_MODEL    = 0x8E4CC0;
 constexpr uintptr_t ADDR_MS_DISABLE_STREAMING = 0x9654B0;
 
 // Адреса функций GTA SA 1.0 US
-constexpr uintptr_t FUNC_STREAMING_UPDATE          = 0x40E670; // CStreaming::Update()
-constexpr uintptr_t FUNC_MAKE_SPACE_FOR            = 0x40E120; // CStreaming::MakeSpaceFor(size_t bytes)
-constexpr uintptr_t FUNC_REMOVE_LEAST_USED_MODEL   = 0x40CFD0; // CStreaming::RemoveLeastUsedModel(uint32_t flags)
-
-
-constexpr uintptr_t FUNC_REQUEST_MODEL         = 0x4087E0;
-constexpr uintptr_t FUNC_CONVERT_BUFFER_TO_OBJ = 0x40C6B0;
-constexpr uintptr_t FUNC_REMOVE_MODEL          = 0x4089A0;
+constexpr uintptr_t FUNC_STREAMING_UPDATE        = 0x40E670; // CStreaming::Update()
+constexpr uintptr_t FUNC_MAKE_SPACE_FOR          = 0x40E120; // CStreaming::MakeSpaceFor(size_t bytes)
+constexpr uintptr_t FUNC_REMOVE_LEAST_USED_MODEL = 0x40CFD0; // CStreaming::RemoveLeastUsedModel(uint32_t flags)
+constexpr uintptr_t FUNC_REQUEST_MODEL           = 0x4087E0;
+constexpr uintptr_t FUNC_CONVERT_BUFFER_TO_OBJ   = 0x40C6B0;
+constexpr uintptr_t FUNC_REMOVE_MODEL            = 0x4089A0;
 
 enum eResourceFirstID : int32_t {
     RESOURCE_ID_DFF               = 0,
@@ -94,14 +87,6 @@ struct CStreamingInfo {
 static_assert(sizeof(CStreamingInfo) == 0x14, "Invalid CStreamingInfo size");
 #pragma pack(pop)
 
-struct StreamLogEntry {
-    uint32_t timeMs;
-    const char* action;
-    int32_t modelId;
-    int32_t flags;
-    size_t sizeKB;
-};
-
 inline const char* GetModelTypeName(int32_t id) {
     if (id < RESOURCE_ID_TXD) return "DFF";
     if (id < RESOURCE_ID_COL) return "TXD";
@@ -122,19 +107,4 @@ inline const char* GetChannelStateName(eChannelState state) {
         case eChannelState::ERR:     return "ERROR";
         default:                     return "UNKNOWN";
     }
-}
-
-// Интерфейс доступа к данным стриминга из UI
-namespace StreamingCore {
-    constexpr size_t MAX_LOG_ENTRIES = 300;
-    
-    extern std::mutex g_LogMutex;
-    extern StreamLogEntry g_StreamLogs[MAX_LOG_ENTRIES];
-    extern size_t g_LogCount;
-    extern bool g_PauseLog;
-    extern bool g_FilterDuplicates;
-
-    // Безопасные запросы на очистку (выполняются в CStreaming::Update)
-    void RequestMakeSpace(size_t bytesToFree);
-    void RequestCleanAllUnused();
 }
