@@ -50,7 +50,7 @@ def jenkins_lookup2(name: str) -> int:
     return c
 
 def xtea_encrypt_buffer(buf: bytearray, key: list[int]) -> bytearray:
-    """Обратное шифрование XTEA с мутацией ключа по шифротексту"""
+    """Reversed encryption XTEA with key mutation on ciphertext"""
     k = list(key)
     for offset in range(0, len(buf), 8):
         v0, v1 = struct.unpack_from("<II", buf, offset)
@@ -61,7 +61,7 @@ def xtea_encrypt_buffer(buf: bytearray, key: list[int]) -> bytearray:
             v1 = u32(v1 + (u32(s + k[(s >> 11) & 3]) ^ u32(v0 + (u32(v0 << 4) ^ (v0 >> 5)))))
 
         struct.pack_into("<II", buf, offset, v0, v1)
-        # Мутируем ключ полученным шифротекстом (как при расшифровке)
+        # Mutate key with given ciphertext (like when decrypt)
         k[0] ^= v0
         k[1] ^= v1
         k[2] ^= v0
@@ -69,18 +69,18 @@ def xtea_encrypt_buffer(buf: bytearray, key: list[int]) -> bytearray:
     return buf
 
 def encrypt_descriptor(name_hash: int, prev_slot: int, file_size: int) -> int:
-    """Точная обратная упаковка дескриптора записи TOC"""
+    """Exact reversed pack of write descriptor TOC"""
     desc = u32((file_size << 8) | (prev_slot & 0xFF))
     x = u32(desc ^ name_hash)
 
-    # Восстанавливаем старшие 13 бит и младшие 19 бит entry_1 без двойного сдвига
+    # Recover most-significant 13 bits and LSB 19 bits entry_1 without double shift
     high_13 = ((x & 0x1FFF) ^ (0xC107FFFF >> 19)) & 0x1FFF
     low_19 = ((x >> 13) ^ 0x3D3E7) & 0x7FFFF
     return u32((high_13 << 19) | low_19)
 
 
 def pack_saa(in_dir: str, out_saa_path: str):
-    # Собираем список файлов из папки
+    # Grasp all files from folder
     files_to_pack = []
     for root, _, files in os.walk(in_dir):
         for fname in files:
@@ -95,25 +95,25 @@ def pack_saa(in_dir: str, out_saa_path: str):
             files_to_pack.append((rel_path, name_hash, raw_bytes))
 
     if len(files_to_pack) > 255:
-        raise ValueError("В архиве SAA2 не может быть больше 255 файлов")
+        raise ValueError("In SAA2 cannot be over 255 files!")
 
-    # Выбираем случайные уникальные слоты в TOC (0..255)
+    # Choose random unique symbols in TOC (0..255)
     all_slots = list(range(256))
     random.shuffle(all_slots)
     first_idx = all_slots[0]
     used_slots = all_slots[1 : 1 + len(files_to_pack)]
 
-    # 1. Формируем 256-байтный заголовок (248 байт padding + 8 байт magic/hdr_key)
+    # 1. Create 256-bytes header (248 bytes padding + 8 bytes magic/hdr_key)
     header = bytearray(b"SAA2\x16\x00\x00\x00" + os.urandom(240))
     hdr_key = ((random.randint(0, 0xFFFFFF) << 13) | (first_idx << 5) | random.randint(0, 31)) & 0xFFFFFFFF
     dec_magic = 0x40283433
     magic = dec_magic ^ hdr_key
     header += struct.pack("<II", magic, hdr_key)
 
-    # 2. Заполняем открытую таблицу TOC (2048 байт)
+    # 2. Fill open TOC table (2048 bytes)
     toc_plain = bytearray(2048)
     for i in range(256):
-        # Пустые слоты имеют prev_slot == i и file_size == 0
+        # Empty slots have prev_slot == i and file_size == 0
         dummy_hash = random.randint(1, 0xFFFFFFFF)
         dummy_desc = encrypt_descriptor(dummy_hash, i, 0)
         struct.pack_into("<II", toc_plain, i * 8, dummy_hash, dummy_desc)
@@ -125,7 +125,7 @@ def pack_saa(in_dir: str, out_saa_path: str):
         struct.pack_into("<II", toc_plain, slot * 8, name_hash, packed_desc)
         prev_slot = slot
 
-    # 3. Шифруем каждый файл его 16-байтным ключом из открытой таблицы toc_plain
+    # 3. Encrypt each file with its 16-bytes key from open table toc_plain
     encrypted_body = bytearray()
     prev_slot = first_idx
     for idx, (rel_path, name_hash, raw_bytes) in enumerate(files_to_pack):
@@ -136,9 +136,9 @@ def pack_saa(in_dir: str, out_saa_path: str):
         aligned_size = (len(raw_bytes) + 2047) & ~2047
         padded_chunk = bytearray(raw_bytes) + bytearray(aligned_size - len(raw_bytes))
         encrypted_body += xtea_encrypt_buffer(padded_chunk, file_key)
-        print(f"Упакован [{idx+1:02d}] slot={slot:03d}: {rel_path} ({len(raw_bytes)} байт)")
+        print(f"Packed [{idx+1:02d}] slot={slot:03d}: {rel_path} ({len(raw_bytes)} bytes)")
 
-    # 4. Шифруем саму таблицу TOC ключом R5 и добавляем 128 байт заглушки подписи
+    # 4. Encrypt TOC table with R5 key and add 128 bytes of thunk signature
     toc_key = [
         0x0A40EAB9 ^ 0xAAAAAAAA,
         0x23011FA3 ^ 0xAAAAAAAA,
@@ -154,7 +154,7 @@ def pack_saa(in_dir: str, out_saa_path: str):
         out_f.write(toc_encrypted)
         out_f.write(fake_rsa_sig)
 
-    print(f"\nГотово! Собран архив {out_saa_path} ({os.path.getsize(out_saa_path)} байт)")
+    print(f"\nDone! Archive is ready {out_saa_path} ({os.path.getsize(out_saa_path)} bytes)")
 
 if __name__ == "__main__":
     pack_saa("unpacked_saa", "samp_repacked.saa")
