@@ -8,12 +8,12 @@ LINE_RE = re.compile(r"^\[(\d+)\s*\|\s*F:(\d+)\s*\|\s*TID:(\d+)\]\s*(.*)$")
 
 def analyze_log(path: Path):
     if not path.exists():
-        print(f"[!] Файл {path} не найден.")
+        print(f"[!] File {path} not found.")
         return
 
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     if not lines:
-        print("[!] Лог пустой.")
+        print("[!] Log is empty.")
         return
 
     devices_seen = []
@@ -40,16 +40,16 @@ def analyze_log(path: Path):
         last_ts = ts
         last_frame = max(last_frame, frame)
 
-        # 1. Проверка статусов хуков MinHook
-        if "Хуки установлены:" in msg or "Хук CGame::Initialise" in msg:
+        # 1. Check MinHook statuses
+        if "Hooks installed:" in msg or "Hook CGame::Initialise" in msg:
             for pair in re.findall(r"(\w+(?:\([^)]+\))?)=(\-?\d+)", msg):
                 name, code = pair
                 if int(code) != 0:
-                    warnings.append(f"Строка {idx} (F:{frame}): Ошибка MinHook -> {name}={code}")
+                    warnings.append(f"Line {idx} (F:{frame}): Error MinHook -> {name}={code}")
 
-        # 2. Фиксация владельца vTable (d3d9.dll / samp.dll / ENB)
+        # 2. Fixation of vTable owner (d3d9.dll / samp.dll / ENB)
         hook_m = re.search(
-            r"Переключили хуки на Device=(0x[0-9A-Fa-f]+)\s*\[Reset=([^\s(]+).*?Present=([^\s(]+)",
+            r"Forward hooks to Device=(0x[0-9A-Fa-f]+)\s*\[Reset=([^\s(]+).*?Present=([^\s(]+)",
             msg,
         )
         if hook_m:
@@ -58,65 +58,65 @@ def analyze_log(path: Path):
             if not devices_seen or devices_seen[-1][1] != dev_addr:
                 devices_seen.append((frame, dev_addr))
 
-        # 3. Смена адреса IDirect3DDevice9 в кадрах
+        # 3. IDirect3DDevice9 address changes per frames
         dev_m = re.search(r"Dev=(0x[0-9A-Fa-f]+)", msg)
         if dev_m:
             dev = dev_m.group(1)
             if not devices_seen or devices_seen[-1][1] != dev:
                 devices_seen.append((frame, dev))
 
-        # 4. Контроль парности hkReset ДО / ПОСЛЕ
-        if ">>> hkReset ДО:" in msg:
+        # 4. Control of hkReset BEFORE / AFTER
+        if ">>> hkReset BEFORE:" in msg:
             if unclosed_reset:
-                warnings.append(f"Строка {idx} (F:{frame}): Повторный вход в hkReset без завершения предыдущего!")
+                warnings.append(f"Line {idx} (F:{frame}): Second enter to hkReset without ending of previous!")
             unclosed_reset = True
             resets.append({"frame": frame, "before": msg, "after": None})
-        elif "<<< hkReset ПОСЛЕ:" in msg:
+        elif "<<< hkReset AFTER:" in msg:
             unclosed_reset = False
             if resets:
                 resets[-1]["after"] = msg
             if "D3D_OK" not in msg:
-                warnings.append(f"Строка {idx} (F:{frame}): hkReset завершился с ошибкой -> {msg}")
+                warnings.append(f"Line {idx} (F:{frame}): hkReset finished with error -> {msg}")
 
-        # 5. Проверка состояния D3D9 устройства
-        if "[ДО ImGui]" in msg or "[ПОСЛЕ ImGui]" in msg:
+        # 5. Check D3D9 Device state
+        if "[BEFORE ImGui]" in msg or "[AFTER ImGui]" in msg:
             if "match=0" in msg:
-                warnings.append(f"Строка {idx} (F:{frame}): RenderTarget != BackBuffer (match=0) -> {msg}")
+                warnings.append(f"Line {idx} (F:{frame}): RenderTarget != BackBuffer (match=0) -> {msg}")
             if "VP=0x0" in msg:
-                warnings.append(f"Строка {idx} (F:{frame}): Нулевой Viewport (VP=0x0)")
+                warnings.append(f"Line {idx} (F:{frame}): Zero Viewport (VP=0x0)")
             cwe_m = re.search(r"CWE=(0x[0-9A-Fa-f]+)", msg)
             if cwe_m and cwe_m.group(1).upper() != "0XF":
-                warnings.append(f"Строка {idx} (F:{frame}): Нестандартный ColorWriteEnable={cwe_m.group(1)}")
+                warnings.append(f"Line {idx} (F:{frame}): Non-standard ColorWriteEnable={cwe_m.group(1)}")
 
-        # 6. Отрисовка ImGui
+        # 6. ImGui rendering
         if "[DRAW]" in msg:
             draw_frames += 1
             if "BeginScene=D3D_OK" not in msg or "EndScene=D3D_OK" not in msg:
-                warnings.append(f"Строка {idx} (F:{frame}): Ошибка сцены при рендере ImGui -> {msg}")
+                warnings.append(f"Line {idx} (F:{frame}): Scene errors while ImGui rendering -> {msg}")
 
-        # 7. Ошибки CooperativeLevel
+        # 7. CooperativeLevel errors
         if "CoopLevel изменился:" in msg and "DEVICELOST" in msg:
-            warnings.append(f"Строка {idx} (F:{frame}): Потеря устройства -> {msg}")
+            warnings.append(f"Line {idx} (F:{frame}): Device lost -> {msg}")
 
     if unclosed_reset:
-        warnings.append("КРИТИЧНО: Последний вызов hkReset не завершился (краш или зависание внутри oReset)!")
+        warnings.append("CRITICAL: Last hkReset call does not finished well (crash or suspending inside oReset)!")
 
     duration_sec = ((last_ts - first_ts) / 1000.0) if (first_ts is not None and last_ts is not None) else 0.0
     avg_fps = (last_frame / duration_sec) if duration_sec > 0 else 0.0
 
-    print("=== СВОДКА АНАЛИЗА D3D9 ЛОГА ===")
-    print(f"Всего строк:        {len(lines)}")
-    print(f"Длительность:       {duration_sec:.2f} сек (кадров: {last_frame}, ~{avg_fps:.1f} FPS)")
-    print(f"Отрисовано ImGui:   {draw_frames} кадров (в трассировке)")
-    print(f"Вызовов Reset:      {len(resets)}")
+    print("=== ANALYSIS of D3D9 LOG ===")
+    print(f"Total Lines:        {len(lines)}")
+    print(f"Duration:       {duration_sec:.2f} s (frames: {last_frame}, ~{avg_fps:.1f} FPS)")
+    print(f"ImGui rendered:   {draw_frames} frames (in trace)")
+    print(f"Reset calls:      {len(resets)}")
 
-    print("\n--- Цепочка D3D9 устройств ---")
+    print("\n--- Chain of D3D9 devices ---")
     for f_num, dev_addr in devices_seen:
         owner_info = f" [{device_owners[dev_addr]}]" if dev_addr in device_owners else ""
-        print(f"  Кадр F:{f_num:<6} -> Device = {dev_addr}{owner_info}")
+        print(f"  Frame F:{f_num:<6} -> Device = {dev_addr}{owner_info}")
 
     if resets:
-        print("\n--- История Reset ---")
+        print("\n--- Reset History ---")
         for r in resets:
             owner = device_owners.get(re.search(r"Dev=(0x[0-9A-Fa-f]+)", r["before"]).group(1), "")
             tag = f" [{owner}]" if owner else ""
@@ -124,12 +124,12 @@ def analyze_log(path: Path):
             if r["after"]:
                 print(f"           {r['after']}")
 
-    print("\n--- Диагностика и предупреждения ---")
+    print("\n--- Diagnostic and warnings ---")
     if warnings:
         for w in warnings:
             print(f"  [!] {w}")
     else:
-        print("  [OK] Аномалий D3D9, ошибок хуков или зависших состояний не обнаружено.")
+        print("  [OK] D3D9 anomalies, hook errors or suspended states did not detected.")
 
 
 if __name__ == "__main__":
