@@ -1,6 +1,6 @@
 # SA Projects — GTA San Andreas / SA-MP C++ ASI Plugins
 
-A modular C++17 workspace for developing native x86 **ASI plugins** for **GTA San Andreas / SA-MP (1.0 US)** using DirectX 9, RenderWare engine hooks, and [MinHook](https://github.com).
+A modular C++17 workspace for developing native x86 **ASI plugins** for **GTA San Andreas / SA-MP (1.0 US)** using DirectX 9, RenderWare engine hooks, and [MinHook](https://github.com/tsudakageyu/minhook).
 
 ---
 
