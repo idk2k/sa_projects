@@ -113,7 +113,7 @@ def unpack_saa(saa_path: str, out_dir: str):
     dec_magic = magic ^ hdr_key
 
     if (dec_magic & 0xFFFFF) != 0x83433 or (dec_magic & 0x700000) != 0x200000:
-        raise ValueError(f"Неверная сигнатура заголовка: {hex(dec_magic)}")
+        raise ValueError(f"Wrong header signature: {hex(dec_magic)}")
 
     first_idx = (hdr_key >> 5) & 0xFF
     toc_offset = total_size - 128 - 2048
@@ -157,12 +157,12 @@ def unpack_saa(saa_path: str, out_dir: str):
         with open(out_path, "wb") as out_f:
             out_f.write(dec_chunk)
 
-        print(f"[{count:02d}] {rel_name} ({file_size} байт)")
+        print(f"[{count:02d}] {rel_name} ({file_size} bytes)")
 
         data_offset += aligned_size
         cur_prev = toc_slot
 
-    print(f"\nГотово! Успешно распаковано файлов: {count}")
+    print(f"\nDone! Successfully unpacked files: {count}")
 
 if __name__ == "__main__":
     unpack_saa("samp.saa", "unpacked_saa")
