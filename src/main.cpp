@@ -3,7 +3,7 @@
 #include <cstring>
 
 // =========================================================================
-// Утилиты работы с памятью
+// Memory utilities
 // =========================================================================
 
 void PatchMemory (uintptr_t address, const void* bytes, size_t size) {
@@ -35,7 +35,7 @@ bool CheckByte (uintptr_t address, uint8_t expected) {
 }
 
 // =========================================================================
-// Глобальные переменные состояния
+// Global state variables
 // =========================================================================
 
 uintptr_t pStart_Func  = 0;
@@ -43,7 +43,7 @@ int iAlreadyPatched    = 2;
 DWORD g_dwOrigPriority = NORMAL_PRIORITY_CLASS;
 
 // =========================================================================
-// Прокси-переходники для быстрого пропуска меню
+// Proxy thunks for fast menu skip
 // =========================================================================
 
 void __stdcall OnStartGame () {
@@ -108,7 +108,7 @@ void __declspec (naked) ChangeMenu_Prox () {
 }
 
 // =========================================================================
-// Блокировка загрузочного экрана, фейда камеры и патчи быстрого старта
+// Block loading screen, camera fade, and fast-start patches
 // =========================================================================
 
 void DisableSplashAndFade () {
@@ -117,7 +117,7 @@ void DisableSplashAndFade () {
     PatchMemory (0x0058FF60, &retOpcode, 1); // CLoadingScreen::RenderSplash
     PatchMemory (0x0058E0D0, &retOpcode, 1); // LoadingScreen
 
-    // Отключаем CCamera::Fade (0x50AC20) — ret 8
+    // Disable CCamera::Fade (0x50AC20) — ret 8
     uint8_t ret8[3] = { 0xC2, 0x08, 0x00 };
     PatchMemory (0x0050AC20, ret8, sizeof (ret8));
 
@@ -129,12 +129,12 @@ void DisableSplashAndFade () {
 void ApplyGameQuickLoadPatches () {
     DisableSplashAndFade ();
 
-    // Отключаем загрузку 64 файлов дорожных путей NPC (CPathFind::PreparePathData)
+    // Disable loading of 64 NPC path node files (CPathFind::PreparePathData)
     if (CheckByte (0x005BA1D5, 0xE8)) {
         FillNop (0x005BA1D5, 5);
     }
 
-    // Отключаем CReplay::Init и CShopping::Init
+    // Disable CReplay::Init and CShopping::Init
     if (CheckByte (0x005BA3E1, 0xE8) && CheckByte (0x005BA3E6, 0xE8)) {
         FillNop (0x005BA3E1, 10);
     }
@@ -201,9 +201,9 @@ void ApplyGameQuickLoadPatches () {
 }
 
 // =========================================================================
-// Поток инициализации SA-MP и восстановления приоритета CPU
+// SA-MP initialization and CPU priority restoration thread
 // =========================================================================
-#include <shlobj.h> // Для SHGetFolderPathA
+#include <shlobj.h> // For SHGetFolderPathA
 
 void PreloadVideoModeFromSettings () {
     char docPath[MAX_PATH]{};
@@ -214,14 +214,14 @@ void PreloadVideoModeFromSettings () {
         HANDLE hFile = CreateFileA (setPath, GENERIC_READ, FILE_SHARE_READ,
         nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (hFile != INVALID_HANDLE_VALUE) {
-            // В файле gta_sa.set индекс выбранного видеорежима (m_nPrefsVideoMode) лежит по смещению 0x53C (4 байта)
+            // In gta_sa.set, the selected video mode index (m_nPrefsVideoMode) is located at offset 0x53C (4 bytes)
             DWORD bytesRead    = 0;
             int savedVideoMode = 0;
             SetFilePointer (hFile, 0x53C, nullptr, FILE_BEGIN);
             if (ReadFile (hFile, &savedVideoMode, sizeof (savedVideoMode), &bytesRead, nullptr) &&
             bytesRead == 4) {
                 if (savedVideoMode > 0 && savedVideoMode < 512) {
-                    // Сразу ставим целевой индекс до _psSelectDevice, чтобы не было первого старта в 640x480!
+                    // Set the target index right before _psSelectDevice to prevent an initial startup in 640x480!
                     *reinterpret_cast<int*> (0x008D6220) = savedVideoMode; // gCurrentVideoMode
                     *reinterpret_cast<int*> (0xBA6820) = savedVideoMode; // m_nPrefsVideoMode
                     *reinterpret_cast<int*> (0xBA6824) = savedVideoMode; // m_nDisplayVideoMode
@@ -238,7 +238,7 @@ DWORD WINAPI PatchSampThread (LPVOID) {
         Sleep (10);
     }
 
-    // Убираем 3000 мс паузу коннекта для SA-MP 0.3.7-R5 (sampBase + 0x8953)
+    // Remove the 3000 ms connection delay for SA-MP 0.3.7-R5 (sampBase + 0x8953)
     uintptr_t connectDelayAddr = reinterpret_cast<uintptr_t> (hSamp) + 0x8953;
     DWORD oldProtect;
     if (VirtualProtect (reinterpret_cast<LPVOID> (connectDelayAddr), 4,
@@ -250,22 +250,22 @@ DWORD WINAPI PatchSampThread (LPVOID) {
         reinterpret_cast<LPVOID> (connectDelayAddr), 4, oldProtect, &oldProtect);
     }
 
-    // Накладываем патчи движка строго после загрузки samp.dll
+    // Apply engine patches strictly after samp.dll is loaded
     ApplyGameQuickLoadPatches ();
 
-    // Ждём входа в игру (gGameState == 9)
+    // Wait until the player enters the game (gGameState == 9)
     volatile uint8_t& gGameState = *reinterpret_cast<volatile uint8_t*> (0xC8D4C0);
     while (gGameState != 9) {
         Sleep (10);
     }
 
-    // Возвращаем исходный приоритет CPU и сбрасываем остаточную альфу фейда при спавне
+    // Restore original CPU priority and reset residual fade alpha on spawn
     SetPriorityClass (GetCurrentProcess (), g_dwOrigPriority);
     *reinterpret_cast<float*> (0xB6F028)   = 0.0f;
     *reinterpret_cast<uint8_t*> (0xB6F038) = 0;
     *reinterpret_cast<uint8_t*> (0xC3EFA7) = 0;
 
-    // Увеличиваем лимит памяти стриминга до 512 МБ
+    // Increase streaming memory limit to 512 MB
     *reinterpret_cast<uint32_t*> (0x8A5A80) = 512 * 1024 * 1024;
 
     return 0;
@@ -275,7 +275,7 @@ BOOL APIENTRY DllMain (HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReser
     if (ul_reason_for_call == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls (hModule);
 
-        // Сохраняем исходный приоритет и ставим HIGH_PRIORITY_CLASS только на время загрузки
+        // Save the original priority and set HIGH_PRIORITY_CLASS only during loading
         HANDLE hProc      = GetCurrentProcess ();
         DWORD currentPrio = GetPriorityClass (hProc);
         if (currentPrio != 0) {
@@ -283,7 +283,7 @@ BOOL APIENTRY DllMain (HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReser
         }
         SetPriorityClass (hProc, HIGH_PRIORITY_CLASS);
 
-        // Мгновенно отключаем сплеш-скрин и фейд камеры с первой миллисекунды старта
+        // Instantly disable the splash screen and camera fade from the very first millisecond of startup
         DisableSplashAndFade ();
         PreloadVideoModeFromSettings ();
         CreateThread (nullptr, 0, PatchSampThread, nullptr, 0, nullptr);
