@@ -197,22 +197,21 @@ class SimpleTXDEditor:
         self.root.title("SA-MP TXD Viewer & Editor (Zero Dependencies)")
         self.root.geometry("760x480")
         self.textures = []
-        self.rw_version = 0x1803FFFF  # Версия GTA:SA по умолчанию
+        self.rw_version = 0x1803FFFF  # GTA:SA version by default
 
-        # Панель кнопок
+        # Buttons panel
         top = tk.Frame(root)
         top.pack(fill=tk.X, padx=5, pady=5)
-        tk.Button(top, text="Открыть .TXD", command=self.open_file).pack(side=tk.LEFT, padx=2)
-        tk.Button(top, text="Сохранить .TXD", command=self.save_txd).pack(side=tk.LEFT, padx=2)
-        # В методе __init__ замените две кнопки экспорта/замены на эти:
-        tk.Button(top, text="Экспорт (.BMP/.TGA)", command=self.export_image).pack(side=tk.LEFT, padx=8)
-        tk.Button(top, text="Заменить (.BMP/.TGA)", command=self.replace_image).pack(side=tk.LEFT, padx=2)
+        tk.Button(top, text="Open .TXD", command=self.open_file).pack(side=tk.LEFT, padx=2)
+        tk.Button(top, text="Save .TXD", command=self.save_txd).pack(side=tk.LEFT, padx=2)
+        tk.Button(top, text="Export (.BMP/.TGA)", command=self.export_image).pack(side=tk.LEFT, padx=8)
+        tk.Button(top, text="Replace (.BMP/.TGA)", command=self.replace_image).pack(side=tk.LEFT, padx=2)
 
 
-        self.info_label = tk.Label(root, text="Файл не загружен", fg="gray", anchor="w")
+        self.info_label = tk.Label(root, text="File has not been uploaded", fg="gray", anchor="w")
         self.info_label.pack(fill=tk.X, padx=8)
 
-        # Основная область
+        # Main area
         main = tk.Frame(root)
         main.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
 
