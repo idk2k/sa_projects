@@ -401,7 +401,7 @@ class SimpleTXDEditor:
     def export_image(self):
         sel = self.listbox.curselection()
         if not sel:
-            messagebox.showinfo("Инфо", "Выберите текстуру из списка.")
+            messagebox.showinfo("Info", "Выберите текстуру из списка.")
             return
         tex = self.textures[sel[0]]
         path = filedialog.asksaveasfilename(
@@ -416,18 +416,18 @@ class SimpleTXDEditor:
             save_tga(path, rgba, tex["w"], tex["h"])
         else:
             save_bmp(path, rgba, tex["w"], tex["h"])
-        messagebox.showinfo("Готово", f"Текстура сохранена в:\n{path}")
+        messagebox.showinfo("Done!", f"Texture saved in:\n{path}")
 
     def replace_image(self):
         sel = self.listbox.curselection()
         if not sel:
-            messagebox.showinfo("Инфо", "Выберите текстуру для замены.")
+            messagebox.showinfo("Info", "Choose texture for replace.")
             return
         idx = sel[0]
         tex = self.textures[idx]
 
         path = filedialog.askopenfilename(
-            filetypes=[("Изображения (BMP, TGA)", "*.bmp *.tga"), ("Bitmap", "*.bmp"), ("Targa", "*.tga")]
+            filetypes=[("Images (BMP, TGA)", "*.bmp *.tga"), ("Bitmap", "*.bmp"), ("Targa", "*.tga")]
         )
         if not path:
             return
@@ -438,10 +438,10 @@ class SimpleTXDEditor:
             else:
                 rgba, w, h = load_bmp(path)
         except Exception as e:
-            messagebox.showerror("Ошибка изображения", str(e))
+            messagebox.showerror("Image error", str(e))
             return
 
-        # Переводим RGBA в 32-bit BGRA для GTA:SA Direct3D 9
+        # Transform RGBA в 32-bit BGRA for GTA:SA Direct3D 9
         bgra = bytearray(len(rgba))
         for i in range(0, len(rgba), 4):
             bgra[i], bgra[i + 1], bgra[i + 2], bgra[i + 3] = rgba[i + 2], rgba[i + 1], rgba[i], rgba[i + 3]
@@ -452,14 +452,14 @@ class SimpleTXDEditor:
         tex["raw"] = bytes(bgra)
         tex["rgba"] = rgba
         tex["tk_img"] = rgba_to_photoimage(rgba, w, h)
-        tex["info"] = f"{tex['name']} | {w}x{h} | 32-bit BGRA (Изменено)"
+        tex["info"] = f"{tex['name']} | {w}x{h} | 32-bit BGRA (Changed)"
         tex["raw_chunk"] = self.build_texture_native(tex)
 
         self.refresh_list(idx)
 
 
     def build_texture_native(self, tex):
-        # Собирает новый чанк RW_TEXTURE_NATIVE (0x15) без сжатия (32-bit BGRA, 1 мип-мап)
+        # Build up new chunk of RW_TEXTURE_NATIVE (0x15) without compression (32-bit BGRA, 1 mip-map)
         name_bytes = tex["name"].encode("latin-1", errors="ignore")[:31].ljust(32, b"\x00")
         alpha_bytes = tex["alpha_name"].encode("latin-1", errors="ignore")[:31].ljust(32, b"\x00")
 
@@ -494,14 +494,14 @@ class SimpleTXDEditor:
         if not path:
             return
 
-        # 1. Struct словаря (количество текстур + deviceId)
+        # 1. Struct of dictionary (number of textures + deviceId)
         dict_struct_payload = struct.pack("<HH", len(self.textures), 0)
         dict_struct = struct.pack("<III", RW_STRUCT, 4, self.rw_version) + dict_struct_payload
 
-        # 2. Все текстуры
+        # 2. All textures
         natives_data = b"".join(t["raw_chunk"] for t in self.textures)
 
-        # 3. Финальный Extension словаря
+        # 3. Final Extension of dictionary
         dict_ext = struct.pack("<III", RW_EXTENSION, 0, self.rw_version)
 
         dict_payload = dict_struct + natives_data + dict_ext
@@ -509,7 +509,7 @@ class SimpleTXDEditor:
 
         with open(path, "wb") as f:
             f.write(full_txd)
-        messagebox.showinfo("Успех", f"Архив успешно сохранён:\n{path}")
+        messagebox.showinfo("Success!", f"Archive successfully saved:\n{path}")
 
 
 if __name__ == "__main__":
