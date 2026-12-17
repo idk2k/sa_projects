@@ -238,9 +238,9 @@ class SimpleTXDEditor:
         try:
             self.textures = self.parse_txd(data)
             self.refresh_list()
-            self.info_label.config(text=f"Загружено текстур: {len(self.textures)}")
+            self.info_label.config(text=f"Textures uploaded: {len(self.textures)}")
         except Exception as e:
-            messagebox.showerror("Ошибка чтения", str(e))
+            messagebox.showerror("Read error", str(e))
 
     def refresh_list(self, select_idx=0):
         self.listbox.delete(0, tk.END)
@@ -253,7 +253,7 @@ class SimpleTXDEditor:
     def parse_txd(self, data):
         c_type, c_size, c_ver = self.read_header(data, 0)
         if c_type != RW_TEXTURE_DICT:
-            raise ValueError("Некорректный файл RenderWare TXD.")
+            raise ValueError("Incorrect file RenderWare TXD.")
         self.rw_version = c_ver
 
         textures = []
@@ -302,7 +302,7 @@ class SimpleTXDEditor:
             "info": f"{name} | {w}x{h} | {fourcc_str or f'{depth}-bit'} | Mips: {mips}",
             "rgba": None,
             "tk_img": None,
-            "raw_chunk": raw_chunk,  # Оригинальный кусок файла (если текстуру не меняли)
+            "raw_chunk": raw_chunk,  # Original file chunk (if texture has not been changed)
         }
 
     def get_rgba(self, tex):
@@ -349,7 +349,7 @@ class SimpleTXDEditor:
     def export_tga(self):
         sel = self.listbox.curselection()
         if not sel:
-            messagebox.showinfo("Инфо", "Выберите текстуру из списка.")
+            messagebox.showinfo("Info", "Choose texture from list.")
             return
         tex = self.textures[sel[0]]
         path = filedialog.asksaveasfilename(
@@ -361,12 +361,12 @@ class SimpleTXDEditor:
             return
         rgba = self.get_rgba(tex)
         save_tga(path, rgba, tex["w"], tex["h"])
-        messagebox.showinfo("Готово", f"Текстура сохранена в:\n{path}")
+        messagebox.showinfo("Done!", f"Texture saved in:\n{path}")
 
     def replace_from_tga(self):
         sel = self.listbox.curselection()
         if not sel:
-            messagebox.showinfo("Инфо", "Выберите текстуру для замены.")
+            messagebox.showinfo("Info", "Choose texture for replace.")
             return
         idx = sel[0]
         tex = self.textures[idx]
@@ -378,10 +378,10 @@ class SimpleTXDEditor:
         try:
             rgba, w, h = load_tga(path)
         except Exception as e:
-            messagebox.showerror("Ошибка TGA", str(e))
+            messagebox.showerror("TGA error", str(e))
             return
 
-        # Переводим RGBA в 32-bit BGRA для GTA:SA Direct3D 9
+        # Transform RGBA в 32-bit BGRA for GTA:SA Direct3D 9
         bgra = bytearray(len(rgba))
         for i in range(0, len(rgba), 4):
             bgra[i], bgra[i + 1], bgra[i + 2], bgra[i + 3] = rgba[i + 2], rgba[i + 1], rgba[i], rgba[i + 3]
@@ -392,7 +392,7 @@ class SimpleTXDEditor:
         tex["raw"] = bytes(bgra)
         tex["rgba"] = rgba
         tex["tk_img"] = rgba_to_photoimage(rgba, w, h)
-        tex["info"] = f"{tex['name']} | {w}x{h} | 32-bit BGRA (Изменено)"
+        tex["info"] = f"{tex['name']} | {w}x{h} | 32-bit BGRA (Changed)"
         tex["raw_chunk"] = self.build_texture_native(tex)
 
         self.refresh_list(idx)
@@ -401,7 +401,7 @@ class SimpleTXDEditor:
     def export_image(self):
         sel = self.listbox.curselection()
         if not sel:
-            messagebox.showinfo("Info", "Выберите текстуру из списка.")
+            messagebox.showinfo("Info", "Choose texture from list.")
             return
         tex = self.textures[sel[0]]
         path = filedialog.asksaveasfilename(
