@@ -92,7 +92,7 @@ def rgba_to_photoimage(rgba, w, h):
 
 
 def save_tga(filepath, rgba, w, h):
-    # Сохраняет несжатый 32-bit BGRA TGA (top-to-bottom)
+    # Saving uncompressed 32-bit BGRA TGA (top-to-bottom)
     header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, w, h, 32, 0x28)
     bgra = bytearray(len(rgba))
     for i in range(0, len(rgba), 4):
@@ -103,12 +103,12 @@ def save_tga(filepath, rgba, w, h):
 
 
 def save_bmp(filepath, rgba, w, h):
-    # Сохраняет несжатый 32-bit BGRA BMP (bottom-to-top)
+    # Saving uncompressed 32-bit BGRA BMP (bottom-to-top)
     row_size = w * 4
     pixel_data_size = row_size * h
     file_size = 54 + pixel_data_size
 
-    # Заголовок файла (14 байт) + заголовок изображения BITMAPINFOHEADER (40 байт)
+    # File header (14 bytes) + image header BITMAPINFOHEADER (40 bytes)
     header = struct.pack(
         "<2sIHHI IIIHHIIIIII",
         b"BM", file_size, 0, 0, 54,
@@ -117,7 +117,7 @@ def save_bmp(filepath, rgba, w, h):
 
     bgra = bytearray(pixel_data_size)
     for y in range(h):
-        src_y = h - 1 - y  # В BMP строки идут снизу вверх
+        src_y = h - 1 - y  # In BMP lines are bottom-top
         for x in range(w):
             s = (src_y * w + x) * 4
             d = (y * w + x) * 4
@@ -129,23 +129,23 @@ def save_bmp(filepath, rgba, w, h):
 
 
 def load_bmp(filepath):
-    # Читает несжатый 24-bit или 32-bit BMP -> возвращает (rgba, w, h)
+    # Read uncompressed 24-bit or 32-bit BMP -> return (rgba, w, h)
     with open(filepath, "rb") as f:
         data = f.read()
 
     if data[:2] != b"BM":
-        raise ValueError("Файл не является корректным BMP.")
+        raise ValueError("File is not correct BMP.")
 
     pix_offset = struct.unpack_from("<I", data, 10)[0]
     w, h_raw, planes, bpp, compression = struct.unpack_from("<iiHHI", data, 18)
 
     if compression not in (0, 3) or bpp not in (24, 32):
-        raise ValueError("Поддерживаются только несжатые 24-bit или 32-bit BMP.")
+        raise ValueError("Supports only uncompressed 24-bit or 32-bit BMP.")
 
     top_to_bottom = h_raw < 0
     h = abs(h_raw)
     bytes_pp = bpp // 8
-    # Строки в BMP выравниваются по границе 4 байт
+    # Lines in BMP aligned with 4 byte
     stride = ((w * bpp + 31) // 32) * 4
     rgba = bytearray(w * h * 4)
 
@@ -163,16 +163,16 @@ def load_bmp(filepath):
 
 
 def load_tga(filepath):
-    # Читает несжатый 24-bit или 32-bit TGA -> возвращает (rgba, w, h)
+    # Read uncompressed 24-bit or 32-bit TGA -> return (rgba, w, h)
     with open(filepath, "rb") as f:
         data = f.read()
     id_len, cmap_type, img_type = struct.unpack_from("<BBB", data, 0)
     if img_type != 2 or cmap_type != 0:
-        raise ValueError("Поддерживается только несжатый RGB/RGBA TGA (Image Type 2).")
+        raise ValueError("Supports only uncompressed RGB/RGBA TGA (Image Type 2).")
 
     w, h, bpp, desc = struct.unpack_from("<HHBB", data, 12)
     if bpp not in (24, 32):
-        raise ValueError("TGA должен быть 24-битным или 32-битным.")
+        raise ValueError("TGA should be 24-bit or 32-bit.")
 
     top_to_bottom = bool(desc & 0x20)
     pix_offset = 18 + id_len
