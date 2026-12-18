@@ -4,7 +4,7 @@ A modular C++17 workspace for developing native x86 **ASI plugins** for **GTA Sa
 
 ---
 
-## Repository Structure
+## Architecture
 
 ```text
 sa_projects/
